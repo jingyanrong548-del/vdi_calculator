@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>VDI 4646 热泵COP计算器</title>
+    <!-- 引入Chart.js库用于绘图 -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            margin: 0;
+            padding: 20px;
+            background-color: #f8f9fa;
+            color: #333;
+            display: flex;
+            justify-content: center;
+        }
+        .container {
+            max-width: 800px;
+            width: 100%;
+            background-color: #fff;
+            padding: 30px;
+            border-radius: 8px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+        }
+        h1 {
+            color: #005A9C; /* VDI Blue */
+            text-align: center;
+            margin-bottom: 20px;
+        }
+        .input-group {
+            display: flex;
+            align-items: center;
+            gap: 15px;
+            margin-bottom: 20px;
+            flex-wrap: wrap;
+        }
+        .input-group label {
+            font-weight: 500;
+            flex-basis: 250px;
+        }
+        .input-group input {
+            padding: 8px 12px;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+            font-size: 1rem;
+            width: 100px;
+        }
+        .input-group button {
+            padding: 10px 20px;
+            background-color: #007bff;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            font-size: 1rem;
+            cursor: pointer;
+            transition: background-color 0.2s;
+        }
+        .input-group button:hover {
+            background-color: #0056b3;
+        }
+        #chart-container {
+            width: 100%;
+            margin-top: 20px;
+        }
+        .results {
+            margin-top: 20px;
+            background-color: #e9ecef;
+            padding: 15px;
+            border-radius: 5px;
+            font-size: 1.2rem;
+            font-weight: bold;
+            text-align: center;
+        }
+        .info-box {
+            margin-top: 25px;
+            padding: 15px;
+            border: 1px solid #ddd;
+            border-left: 5px solid #ffc107; /* Warning color */
+            background-color: #fffbe6;
+            border-radius: 4px;
+        }
+        .info-box h3 {
+            margin-top: 0;
+            color: #856404;
+        }
+        .info-box ul {
+            padding-left: 20px;
+            margin-bottom: 0;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>VDI 4646 标准热泵 COP 计算器</h1>
+    <div class="input-group">
+        <label for="t_ha_aus">热汇出口温度 T_HA,aus (°C):</label>
+        <input type="number" id="t_ha_aus" value="55.0">
+        <label for="t_ka_ein">热源入口温度 T_KA,ein (°C):</label>
+        <input type="number" id="t_ka_ein" value="10.0">
+        <button onclick="calculateAndDisplay()">计算 COP</button>
+    </div>
+
+    <div id="results" class="results" style="display: none;"></div>
+
+    <div id="chart-container">
+        <canvas id="copChart"></canvas>
+    </div>
+
+    <div class="info-box">
+        <h3>⚠️ 重要提示：使用限制 (根据VDI 4646)</h3>
+        <p>本计算器基于VDI 4646的经验公式(15)，仅适用于满足以下条件的【标准大型热泵】:</p>
+        <ul>
+            <li><b>热泵类型:</b> 单级电驱动压缩机，亚临界过程运行。</li>
+            <li><b>制 冷 剂:</b> HFC, HFO (共沸或近共沸)。</li>
+            <li><b>热源/热汇介质:</b> 水 或 盐水。</li>
+            <li><b>温差限制:</b> 热泵两侧的供回水温差小 (&lt; 10 K)。</li>
+            <li><b>温度范围:</b>
+                <ul>
+                    <li>热源入口温度 (T_KA,ein): ≤ 60 °C</li>
+                    <li>热汇出口温度 (T_HA,aus): ≤ 100 °C</li>
+                </ul>
+            </li>
+            <li><b>温升范围:</b> 温升 (ΔT_WP): 10 K 至 78 K 之间。</li>
+        </ul>
+    </div>
+</div>
+
+<script>
+    // --- 核心计算逻辑 ---
+    function formula15Calculation(delta_twp) {
+        // VDI 4646 公式(15)的JS实现 (采用修正后指数)
+        const a = 1.4480 * Math.pow(10, 12);
+        const h = 177.46;
+        const c = -4.9460;
+        return a * Math.pow(delta_twp + h, c);
+    }
+
+    let myChart; // 将图表实例存储在全局变量中，以便更新
+
+    function initializeChart() {
+        const ctx = document.getElementById('copChart').getContext('2d');
+        myChart = new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: [],
+                datasets: [{
+                    label: '热泵性能曲线 (经验公式)',
+                    data: [],
+                    borderColor: 'rgb(75, 192, 192)',
+                    tension: 0.1,
+                    fill: false
+                }, {
+                    label: '计算点',
+                    data: [], // 格式: [{x: val, y: val}]
+                    backgroundColor: 'rgb(255, 99, 132)',
+                    pointRadius: 6,
+                    pointHoverRadius: 8,
+                    type: 'scatter'
+                }]
+            },
+            options: {
+                scales: {
+                    x: {
+                        type: 'linear',
+                        position: 'bottom',
+                        title: {
+                            display: true,
+                            text: '温升 ΔT_WP (K)'
+                        },
+                        min: 0,
+                        max: 85
+                    },
+                    y: {
+                        beginAtZero: true,
+                        title: {
+                            display: true,
+                            text: '供热性能系数 (COP_HA)'
+                        }
+                    }
+                },
+                responsive: true,
+                maintainAspectRatio: true
+            }
+        });
+    }
+    
+    function calculateAndDisplay() {
+        // --- 获取输入 ---
+        const t_ha_aus_input = document.getElementById('t_ha_aus');
+        const t_ka_ein_input = document.getElementById('t_ka_ein');
+        
+        const t_ha = parseFloat(t_ha_aus_input.value);
+        const t_ka = parseFloat(t_ka_ein_input.value);
+
+        // --- 输入校验 ---
+        if (isNaN(t_ha) || isNaN(t_ka)) {
+            alert("请输入有效的数字！");
+            return;
+        }
+        if (t_ka < -60 || t_ka > 60 || t_ha < 25 || t_ha > 100) {
+            alert("警告：输入温度超出VDI 4646公式推荐的有效范围，结果可能不准确。");
+        }
+        const delta_twp = t_ha - t_ka;
+        if (delta_twp <= 0) {
+            alert("逻辑错误：热汇温度必须高于热源温度！");
+            return;
+        }
+
+        // --- 计算COP ---
+        const cop_ha = formula15Calculation(delta_twp);
+        
+        // --- 更新结果显示 ---
+        const resultsDiv = document.getElementById('results');
+        resultsDiv.textContent = `计算结果: 温升 ΔT_WP = ${delta_twp.toFixed(1)} K  |  供热性能系数 COP_HA = ${cop_ha.toFixed(2)}`;
+        resultsDiv.style.display = 'block';
+
+        // --- 更新图表数据 ---
+        // 性能曲线
+        const x_vals = Array.from({length: 71}, (_, i) => 10 + i); // 10 to 80
+        const y_vals = x_vals.map(d => formula15Calculation(d));
+        
+        myChart.data.labels = x_vals;
+        myChart.data.datasets[0].data = y_vals;
+        
+        // 计算点
+        myChart.data.datasets[1].data = [{x: delta_twp, y: cop_ha}];
+        
+        myChart.update();
+    }
+
+    // --- 页面加载时初始化 ---
+    window.onload = () => {
+        initializeChart();
+        calculateAndDisplay(); // 首次加载时自动计算一次
+    };
+</script>
+
+</body>
+</html>
